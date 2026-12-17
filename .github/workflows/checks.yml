@@ -1,8 +1,9 @@
 name: Editor checks
 
 on:
+  pull_request:
   push:
-    branches: [fix/max-health-masks]
+    branches: [master]
 
 permissions:
   contents: read
@@ -20,8 +21,10 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
-      - name: Collect rebuilt public Pages bundle
+      - name: Check that Pages matches the source
         run: |
-          git add docs
-          git ls-files -s docs
-          base64 -w 2048 docs/assets/index-*.js | sed 's/^/PagesJS /'
+          if [ -n "$(git status --porcelain -- docs)" ]; then
+            echo "Run npm run build and commit the updated docs directory."
+            git status --short -- docs
+            exit 1
+          fi
