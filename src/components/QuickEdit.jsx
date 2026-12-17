@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react'
-import { availableCategories } from '../utils/quickEdit.js'
-import { getValueAtPath, setValueAtPath } from '../utils/crypto.js'
+import { applyQuickEdit, availableCategories } from '../utils/quickEdit.js'
+import { getValueAtPath } from '../utils/crypto.js'
 
 function QuickEdit({ data, originalData, onChange }) {
   const [activeCategory, setActiveCategory] = useState('player')
@@ -9,7 +9,7 @@ function QuickEdit({ data, originalData, onChange }) {
   const selected = filteredCategories.find(cat => cat.id === activeCategory) ?? filteredCategories[0]
 
   function handleFieldChange(path, value) {
-    onChange(JSON.stringify(setValueAtPath(data, path, value), null, 2))
+    onChange(JSON.stringify(applyQuickEdit(data, path, value), null, 2))
   }
 
   if (!data) {

@@ -7,7 +7,7 @@ export const FIELD_CATEGORIES = [
     label: 'Player Stats',
     icon: '🛡️',
     fields: [
-      { path: 'maxHealth', label: 'Max Health (Masks)', type: 'number', min: 1, max: 99, description: 'Maximum number of health masks' },
+      { path: 'maxHealth', label: 'Max Health (Masks)', type: 'number', min: 1, max: 99, description: 'Sets base masks and refills regular health. Charm bonuses are separate.' },
       { path: 'MPReserveMax', label: 'Max Soul', type: 'number', min: 0, max: 999, description: 'Maximum soul reserve (99 = one vessel)' },
       { path: 'geo', label: 'Geo', type: 'number', min: 0, max: 999999, description: 'Current geo currency' },
       { path: 'scenarioState', label: 'Scenario State', type: 'string', description: 'Current game scenario/area' },
