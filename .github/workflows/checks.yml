@@ -1,0 +1,30 @@
+name: Editor checks
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: Check that Pages matches the source
+        run: |
+          if [ -n "$(git status --porcelain -- docs)" ]; then
+            echo "Run npm run build and commit the updated docs directory."
+            git status --short -- docs
+            exit 1
+          fi

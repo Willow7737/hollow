@@ -1,5 +1,4 @@
 import React, { useState, useCallback, useEffect, useRef } from 'react'
-import CodeMirrorEditor from './components/CodeMirrorEditor.jsx'
 import JsonTree, { useJsonTree } from './components/JsonTree.jsx'
 import QuickEdit from './components/QuickEdit.jsx'
 import HistoryPanel from './components/HistoryPanel.jsx'
@@ -8,8 +7,9 @@ import StatusBar from './components/StatusBar.jsx'
 import KeyboardShortcuts, { ShortcutsButton } from './components/KeyboardShortcuts.jsx'
 import { useTheme } from './hooks/useTheme.js'
 import { useSaveFile } from './hooks/useSaveFile.js'
-import { validateJson } from './utils/crypto.js'
 import './App.css'
+
+const CodeMirrorEditor = React.lazy(() => import('./components/CodeMirrorEditor.jsx'))
 
 function App() {
   const { theme, toggleTheme } = useTheme()
@@ -19,118 +19,62 @@ function App() {
   const [showQuickEdit, setShowQuickEdit] = useState(false)
   const [showDiff, setShowDiff] = useState(false)
   const [showShortcuts, setShowShortcuts] = useState(false)
-  const [cursorLine, setCursorLine] = useState(1)
-  const [cursorCol, setCursorCol] = useState(1)
-  const [totalLines, setTotalLines] = useState(0)
-  const [goToLineValue, setGoToLineValue] = useState('')
-  const editorContainerRef = useRef(null)
+  const [position, setPosition] = useState({ line: 1, col: 1, totalLines: 0 })
+  const editorRef = useRef(null)
 
-  // Track line/col from editor
-  useEffect(() => {
-    if (!save.gameFile) return
-    setTotalLines(save.gameFile.split('\n').length)
-  }, [save.gameFile])
-
-  // Handle keyboard shortcuts
   useEffect(() => {
     const handler = (e) => {
-      // Ctrl+S to download
-      if ((e.ctrlKey || e.metaKey) && e.key === 's') {
+      if (e.defaultPrevented) return
+      if (save.editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
-        if (save.editing) save.handleDownloadEncrypted()
+        if (e.shiftKey) save.handleDownloadSwitch()
+        else save.handleDownloadEncrypted()
       }
-      // Ctrl+Shift+S for Switch download
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'S') {
-        e.preventDefault()
-        if (save.editing) save.handleDownloadSwitch()
-      }
-      // Escape to close panels
-      if (e.key === 'Escape') {
-        setShowShortcuts(false)
-        setGoToLineValue('')
-      }
-      // Ctrl+G for go-to-line
-      if ((e.ctrlKey || e.metaKey) && e.key === 'g') {
-        e.preventDefault()
-        setGoToLineValue(prev => prev === '' ? '1' : prev)
-      }
-      // ? for shortcuts
-      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const tag = document.activeElement?.tagName
-        if (tag !== 'INPUT' && tag !== 'TEXTAREA') {
-          setShowShortcuts(prev => !prev)
-        }
+      if (e.key === 'Escape') setShowShortcuts(false)
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey &&
+          !e.target.isContentEditable && !e.target.matches?.('input, textarea')) {
+        setShowShortcuts(prev => !prev)
       }
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
   }, [save])
 
-  // Window drag and drop
+  const { setDragging, handleFileChange } = save
   useEffect(() => {
     let dragIndex = 0
-    const onDragOver = (e) => e.preventDefault()
-    const onDragEnter = (e) => {
-      dragIndex++
-      e.preventDefault()
-      save.setDragging(true)
+    const onDragOver = (e) => {
+      if (e.dataTransfer.types.includes('Files')) e.preventDefault()
     }
-    const onDragLeave = (e) => {
-      if (--dragIndex === 0) save.setDragging(false)
+    const onDragEnter = (e) => {
+      if (!e.dataTransfer.types.includes('Files')) return
       e.preventDefault()
+      if (++dragIndex === 1) setDragging(true)
+    }
+    const onDragLeave = () => {
+      if (dragIndex > 0 && --dragIndex === 0) setDragging(false)
     }
     const onDrop = (e) => {
-      if (dragIndex > 0) {
-        if (--dragIndex === 0) save.setDragging(false)
-      }
-      save.handleFileChange(e.dataTransfer.files)
+      if (!e.dataTransfer.files.length) return
       e.preventDefault()
+      e.stopPropagation()
+      dragIndex = 0
+      setDragging(false)
+      handleFileChange(e.dataTransfer.files)
     }
-
     window.addEventListener('dragover', onDragOver)
     window.addEventListener('dragenter', onDragEnter)
     window.addEventListener('dragleave', onDragLeave)
-    window.addEventListener('drop', onDrop)
+    window.addEventListener('drop', onDrop, true)
     return () => {
       window.removeEventListener('dragover', onDragOver)
       window.removeEventListener('dragenter', onDragEnter)
       window.removeEventListener('dragleave', onDragLeave)
-      window.removeEventListener('drop', onDrop)
+      window.removeEventListener('drop', onDrop, true)
     }
-  }, [save])
+  }, [handleFileChange, setDragging])
 
-  const handleNavigateToPath = useCallback((path) => {
-    // Simple: search for the key in the editor text
-    if (!save.gameFile) return
-    // Convert dot path to a searchable key
-    const lastKey = path.split('.').pop().replace(/\[\d+\]/g, '')
-    const searchStr = `"${lastKey}"`
-    const idx = save.gameFile.indexOf(searchStr)
-    if (idx !== -1) {
-      const line = save.gameFile.substring(0, idx).split('\n').length
-      setCursorLine(line)
-      setGoToLineValue(String(line))
-    }
-  }, [save.gameFile])
-
-  const handleGoToLine = useCallback(() => {
-    const line = parseInt(goToLineValue, 10)
-    if (isNaN(line) || line < 1) return
-    // We can't directly control CodeMirror cursor from here without a ref,
-    // but we can scroll to show the line by briefly manipulating the editor
-    setCursorLine(line)
-    setGoToLineValue('')
-  }, [goToLineValue])
-
-  const parsedData = React.useMemo(() => {
-    try { return JSON.parse(save.gameFile) }
-    catch { return null }
-  }, [save.gameFile])
-
-  const parsedOriginal = React.useMemo(() => {
-    try { return JSON.parse(save.gameFileOriginal) }
-    catch { return null }
-  }, [save.gameFileOriginal])
+  const handleNavigateToPath = useCallback(parts => editorRef.current?.navigate(parts), [])
 
   return (
     <div className={`app ${theme}`} data-theme={theme}>
@@ -199,13 +143,13 @@ function App() {
             </div>
 
             <div className="source-link">
-              <a href="https://github.com/bloodorca/hollow" target="_blank" rel="noopener noreferrer">
+              <a href="https://github.com/Willow7737/hollow" target="_blank" rel="noopener noreferrer">
                 View source on GitHub
               </a>
             </div>
           </div>
 
-          <HistoryPanel onLoad={save.setGameFileFromJson} />
+          <HistoryPanel onLoad={save.loadHistory} />
         </div>
       )}
 
@@ -223,11 +167,12 @@ function App() {
           <div className="editor-toolbar">
             <div className="toolbar-left">
               <span className="toolbar-filename">{save.gameFileName}</span>
+              {save.dirty && <span className="unsaved">Unsaved</span>}
               {!save.jsonValid && <span className="toolbar-error">Invalid JSON</span>}
               {save.changes.length > 0 && (
-                <span className="toolbar-changes" onClick={() => setShowDiff(!showDiff)}>
+                <button className="toolbar-changes" aria-expanded={showDiff} onClick={() => setShowDiff(!showDiff)}>
                   {save.changes.length} change{save.changes.length !== 1 ? 's' : ''}
-                </span>
+                </button>
               )}
             </div>
             <div className="toolbar-right">
@@ -253,42 +198,24 @@ function App() {
                 ⚡ Quick
               </button>
               <div className="toolbar-separator" />
-              <button className="toolbar-btn" onClick={save.handleFormat} title="Format JSON (pretty print)">
+              <button className="toolbar-btn" disabled={!save.jsonValid} onClick={save.handleFormat} title="Format JSON (pretty print)">
                 Format
               </button>
-              <button className="toolbar-btn" onClick={save.handleMinify} title="Minify JSON">
+              <button className="toolbar-btn" disabled={!save.jsonValid} onClick={save.handleMinify} title="Minify JSON">
                 Minify
               </button>
               <button className="toolbar-btn" onClick={save.handleReset} title="Reset to original">
                 ↺ Reset
               </button>
               <div className="toolbar-separator" />
-              <button className="toolbar-btn primary" onClick={save.handleDownloadEncrypted} title="Download encrypted PC save (Ctrl+S)">
+              <button className="toolbar-btn primary" disabled={!save.jsonValid} onClick={save.handleDownloadEncrypted} title="Download encrypted PC save (Ctrl+S)">
                 ⬇ PC Save
               </button>
-              <button className="toolbar-btn" onClick={save.handleDownloadSwitch} title="Download plain text Switch save (Ctrl+Shift+S)">
+              <button className="toolbar-btn" disabled={!save.jsonValid} onClick={save.handleDownloadSwitch} title="Download plain text Switch save (Ctrl+Shift+S)">
                 ⬇ Switch
               </button>
             </div>
           </div>
-
-          {/* Go to line bar */}
-          {goToLineValue !== '' && (
-            <div className="goto-bar">
-              <span>Go to line:</span>
-              <input
-                type="number"
-                min={1}
-                max={totalLines}
-                value={goToLineValue}
-                onChange={e => setGoToLineValue(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') handleGoToLine() }}
-                autoFocus
-              />
-              <button onClick={handleGoToLine}>Go</button>
-              <button onClick={() => setGoToLineValue('')}>Cancel</button>
-            </div>
-          )}
 
           {/* Main Editor Area */}
           <div className="editor-main">
@@ -298,15 +225,15 @@ function App() {
                 <div className="side-panel-header">
                   <h3>JSON Tree</h3>
                   <div className="side-panel-actions">
-                    <button onClick={() => parsedData && treeState.expandAll(parsedData)} title="Expand all">⊕</button>
+                    <button onClick={() => save.data && treeState.expandAll(save.data)} title="Expand all">⊕</button>
                     <button onClick={treeState.collapseAll} title="Collapse all">⊖</button>
                     <button onClick={() => setShowTree(false)} title="Close">✕</button>
                   </div>
                 </div>
                 <div className="side-panel-content">
                   <JsonTree
-                    data={parsedData}
-                    originalData={parsedOriginal}
+                    data={save.data}
+                    originalData={save.originalData}
                     onNavigate={handleNavigateToPath}
                     expandedPaths={treeState.expandedPaths}
                     togglePath={treeState.togglePath}
@@ -316,13 +243,18 @@ function App() {
             )}
 
             {/* CodeMirror Editor */}
-            <div className="editor-container" ref={editorContainerRef}>
-              <CodeMirrorEditor
-                value={save.gameFile}
-                onChange={save.handleEditorChange}
-                theme={theme}
-                jsonValid={save.jsonValid}
-              />
+            <div className="editor-container">
+              <React.Suspense fallback={<p role="status">Loading editor…</p>}>
+                <CodeMirrorEditor
+                  key={save.fileId}
+                  ref={editorRef}
+                  value={save.gameFile}
+                  onChange={save.handleEditorChange}
+                  onPosition={setPosition}
+                  theme={theme}
+                  jsonValid={save.jsonValid}
+                />
+              </React.Suspense>
             </div>
 
             {/* Quick Edit Panel */}
@@ -334,13 +266,10 @@ function App() {
                 </div>
                 <div className="side-panel-content">
                   <QuickEdit
-                    gameFile={save.gameFile}
-                    gameFileOriginal={save.gameFileOriginal}
-                    onChange={(newJson) => {
-                      save.setGameFile(newJson)
-                      save.updateValidation(newJson)
-                      save.updateChanges(newJson, save.gameFileOriginal)
-                    }}
+                    key={save.fileId}
+                    data={save.data}
+                    originalData={save.originalData}
+                    onChange={save.handleEditorChange}
                   />
                 </div>
               </div>
@@ -360,15 +289,13 @@ function App() {
             jsonError={save.jsonError}
             changes={save.changes}
             gameFileName={save.gameFileName}
-            line={cursorLine}
-            col={cursorCol}
-            totalLines={totalLines}
+            {...position}
           />
         </div>
       )}
 
       {/* History at bottom */}
-      {save.editing && <HistoryPanel onLoad={save.setGameFileFromJson} />}
+      {save.editing && <HistoryPanel key={save.fileId} onLoad={save.loadHistory} />}
 
       {/* Keyboard Shortcuts Modal */}
       {showShortcuts && <KeyboardShortcuts onClose={() => setShowShortcuts(false)} />}

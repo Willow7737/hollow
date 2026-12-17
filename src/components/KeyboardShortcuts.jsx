@@ -1,23 +1,22 @@
-import React, { useState } from 'react'
+import React from 'react'
 
 const SHORTCUTS = [
   { category: 'General', items: [
-    { keys: ['Ctrl', 'F'], description: 'Open search' },
-    { keys: ['Ctrl', 'H'], description: 'Open search & replace' },
+    { keys: ['Ctrl', 'F'], description: 'Search and replace' },
     { keys: ['Ctrl', 'G'], description: 'Go to line' },
     { keys: ['Ctrl', 'Z'], description: 'Undo' },
     { keys: ['Ctrl', 'Shift', 'Z'], description: 'Redo' },
-    { keys: ['Ctrl', 'S'], description: 'Download encrypted save' },
+    { keys: ['Ctrl', 'S'], description: 'Download encrypted PC save' },
+    { keys: ['Ctrl', 'Shift', 'S'], description: 'Download plain Switch save' },
   ]},
   { category: 'Editor', items: [
     { keys: ['Tab'], description: 'Indent' },
     { keys: ['Shift', 'Tab'], description: 'Dedent' },
     { keys: ['Ctrl', 'D'], description: 'Select next occurrence' },
-    { keys: ['Ctrl', '/'], description: 'Toggle comment' },
-    { keys: ['Ctrl', '['], description: 'Fold code' },
-    { keys: ['Ctrl', ']'], description: 'Unfold code' },
-    { keys: ['Alt', 'F'], description: 'Fold all' },
-    { keys: ['Alt', 'G'], description: 'Unfold all' },
+    { keys: ['Ctrl', 'Shift', '['], description: 'Fold code' },
+    { keys: ['Ctrl', 'Shift', ']'], description: 'Unfold code' },
+    { keys: ['Ctrl', 'Alt', '['], description: 'Fold all' },
+    { keys: ['Ctrl', 'Alt', ']'], description: 'Unfold all' },
     { keys: ['Ctrl', 'Space'], description: 'Autocomplete' },
   ]},
   { category: 'Selection', items: [
@@ -29,7 +28,6 @@ const SHORTCUTS = [
   { category: 'Navigation', items: [
     { keys: ['Ctrl', 'Home'], description: 'Go to start' },
     { keys: ['Ctrl', 'End'], description: 'Go to end' },
-    { keys: ['Ctrl', 'G'], description: 'Go to line number' },
   ]},
 ]
 

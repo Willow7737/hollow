@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { getHistory, removeFromHistory } from '../hooks/useSaveFile.js'
+import { getHistory, removeFromHistory } from '../utils/history.js'
 import { humanTime } from '../utils/crypto.js'
 
 function HistoryPanel({ onLoad }) {
@@ -24,14 +24,14 @@ function HistoryPanel({ onLoad }) {
   if (historyItems.length === 0) return null
 
   const handleLoad = (item) => {
-    onLoad(item.jsonString, item.fileName)
+    if (!onLoad(item.jsonString, item.fileName)) return
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  const handleRemove = (e, hash) => {
+  const handleRemove = (e, item) => {
     e.preventDefault()
     e.stopPropagation()
-    removeFromHistory(hash)
+    if (!removeFromHistory(item)) window.alert('Could not update history in this browser.')
     refreshHistory()
   }
 
@@ -52,19 +52,21 @@ function HistoryPanel({ onLoad }) {
             Stores a limited amount of recent files. Do not use this as an alternative to making backups.
           </div>
           <div className="history-list">
-            {historyItems.map(item => (
+            {historyItems.map((item, index) => (
               <div
-                key={item.hash}
+                key={index}
                 className="history-item"
-                onClick={() => handleLoad(item)}
-                onContextMenu={(e) => handleRemove(e, item.hash)}
+                onContextMenu={(e) => handleRemove(e, item)}
                 title="Click to load · Right-click to remove"
               >
-                <div className="history-item-name">{item.fileName}</div>
-                <div className="history-item-meta">
-                  <span className="history-hash">ID: {item.hash}</span>
-                  <span className="history-date">{humanTime(item.date)}</span>
-                </div>
+                <button className="history-remove" onClick={e => handleRemove(e, item)} aria-label={`Remove ${item.fileName} from history`}>Remove</button>
+                <button className="history-load" onClick={() => handleLoad(item)}>
+                  <span className="history-item-name">{item.fileName}</span>
+                  <span className="history-item-meta">
+                    <span className="history-hash">ID: {item.hash}</span>
+                    <span className="history-date">{humanTime(item.date)}</span>
+                  </span>
+                </button>
               </div>
             ))}
           </div>
