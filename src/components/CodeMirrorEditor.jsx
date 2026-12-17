@@ -1,9 +1,10 @@
 import React, { useCallback, useRef, useEffect, useMemo } from 'react'
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, rectangularSelection, crosshairCursor, highlightSpecialChars, dropCursor } from '@codemirror/view'
+import { pathOffset } from '../utils/navigation.js'
 import { EditorState, Compartment } from '@codemirror/state'
 import { json, jsonParseLinter } from '@codemirror/lang-json'
 import { linter, lintGutter } from '@codemirror/lint'
-import { search, highlightSelectionMatches, searchKeymap, openSearchPanel } from '@codemirror/search'
+import { search, highlightSelectionMatches, searchKeymap, gotoLine } from '@codemirror/search'
 import { foldGutter, indentOnInput, bracketMatching, foldKeymap, syntaxHighlighting, defaultHighlightStyle } from '@codemirror/language'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { autocompletion, completionKeymap, closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
@@ -162,7 +163,7 @@ const darkTheme = EditorView.theme({
   },
 }, { dark: true })
 
-export default function CodeMirrorEditor({ value, onChange, theme, jsonValid }) {
+export default React.forwardRef(function CodeMirrorEditor({ value, onChange, theme, jsonValid, onPosition }, ref) {
   const editorRef = useRef(null)
   const viewRef = useRef(null)
   const onChangeRef = useRef(onChange)
@@ -199,6 +200,7 @@ export default function CodeMirrorEditor({ value, onChange, theme, jsonValid }) 
     themeCompartment.of(currentTheme === 'dark' ? darkTheme : lightTheme),
     EditorView.lineWrapping,
     keymap.of([
+      { key: 'Mod-g', run: gotoLine },
       ...closeBracketsKeymap,
       ...defaultKeymap,
       ...searchKeymap,
@@ -208,12 +210,18 @@ export default function CodeMirrorEditor({ value, onChange, theme, jsonValid }) 
       indentWithTab,
     ]),
     EditorView.updateListener.of((update) => {
+      if (update.docChanged || update.selectionSet) {
+        const { doc, selection } = update.state
+        const pos = selection.main.head
+        const line = doc.lineAt(pos)
+        onPosition({ line: line.number, col: pos - line.from + 1, totalLines: doc.lines })
+      }
       if (update.docChanged) {
         const newVal = update.state.doc.toString()
         onChangeRef.current(newVal)
       }
     }),
-  ], [jsonLinter])
+  ], [jsonLinter, onPosition])
 
   // Create editor on mount
   useEffect(() => {
@@ -230,6 +238,7 @@ export default function CodeMirrorEditor({ value, onChange, theme, jsonValid }) 
     })
 
     viewRef.current = view
+    onPosition({ line: 1, col: 1, totalLines: state.doc.lines })
 
     return () => {
       view.destroy()
@@ -256,38 +265,22 @@ export default function CodeMirrorEditor({ value, onChange, theme, jsonValid }) 
     }
   }, [value])
 
-  // Public API: expose view for search, go-to-line, etc.
-  const focusEditor = useCallback(() => {
-    viewRef.current?.focus()
-  }, [])
-
-  const openSearch = useCallback(() => {
-    if (!viewRef.current) return
-    viewRef.current.focus()
-    openSearchPanel(viewRef.current)
-  }, [])
-
-  const goToLine = useCallback((line) => {
-    if (!viewRef.current) return
-    const pos = viewRef.current.state.doc.line(Math.min(line, viewRef.current.state.doc.lines)).from
-    viewRef.current.dispatch({
-      selection: { anchor: pos },
-      scrollIntoView: true,
-    })
-    viewRef.current.focus()
-  }, [])
-
-  // Expose methods
-  React.useImperativeHandle?.(React.useRef(null), () => ({
-    focusEditor,
-    openSearch,
-    goToLine,
-    getView: () => viewRef.current,
-  }))
+  React.useImperativeHandle(ref, () => ({
+    navigate(parts) {
+      const view = viewRef.current
+      if (!view) return
+      const anchor = pathOffset(view.state.doc.toString(), parts)
+      view.dispatch({
+        selection: { anchor },
+        effects: EditorView.scrollIntoView(anchor, { y: 'center' }),
+      })
+      view.focus()
+    },
+  }), [])
 
   return (
     <div className={`cm-editor-container ${jsonValid ? '' : 'has-error'}`}>
       <div ref={editorRef} className="cm-editor-inner" />
     </div>
   )
-}
+})

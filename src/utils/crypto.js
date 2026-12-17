@@ -1,12 +1,12 @@
 // Hollow Knight save file encryption/decryption utilities
 // Ported from @KayDeeTee's Hollow Knight Save Manager
 
-import { ModeOfOperation as aes } from 'aes-js'
+import aes from 'aes-js'
 import * as base64 from './base64.js'
 
 const CSHARP_HEADER = [0, 1, 0, 0, 0, 255, 255, 255, 255, 1, 0, 0, 0, 0, 0, 0, 0, 6, 1, 0, 0, 0]
 const AES_KEY = stringToBytes('UKu52ePUBwetZ9wNX88o54dnfKRu0T1l')
-const ecb = new aes.ecb(AES_KEY)
+const ecb = new aes.ModeOfOperation.ecb(AES_KEY)
 
 export function stringToBytes(string) {
   return new TextEncoder().encode(string)
@@ -120,19 +120,21 @@ export function humanTime(date) {
 
 export function downloadData(data, fileName) {
   const a = document.createElement('a')
-  a.setAttribute('href', window.URL.createObjectURL(new Blob([data], { type: 'octet/stream' })))
+  const url = URL.createObjectURL(new Blob([data], { type: 'application/octet-stream' }))
+  a.href = url
   a.setAttribute('download', fileName)
   a.setAttribute('style', 'position: fixed; opacity: 0; left: 0; top: 0;')
   document.body.append(a)
   a.click()
   document.body.removeChild(a)
+  setTimeout(() => URL.revokeObjectURL(url), 60000)
 }
 
 // Validate that a string is parseable JSON — returns { valid, error, errorLine }
 export function validateJson(str) {
   try {
-    JSON.parse(str)
-    return { valid: true, error: null, errorLine: null }
+    const data = JSON.parse(str)
+    return { valid: true, data, error: null, errorLine: null }
   } catch (e) {
     const match = e.message.match(/position (\d+)/)
     let errorLine = null
@@ -144,58 +146,38 @@ export function validateJson(str) {
   }
 }
 
-// Compute a simple diff between two JSON strings — returns array of changed paths
-export function computeDiff(originalStr, currentStr) {
-  const changes = []
-  try {
-    const original = JSON.parse(originalStr)
-    const current = JSON.parse(currentStr)
-    findChanges(original, current, '', changes)
-  } catch {
-    // If either is invalid JSON, return empty changes
-  }
-  return changes
+// Keep segments separate for exact navigation, including keys containing dots.
+export function formatPath(parts) {
+  return parts.map((part, i) => {
+    if (typeof part === 'number') return `[${part}]`
+    if (!/^[a-zA-Z_$][\w$]*$/.test(part)) return `[${JSON.stringify(part)}]`
+    return i ? '.' + part : part
+  }).join('') || 'root'
 }
 
-function findChanges(original, current, path, changes) {
-  if (original === current) return
-  if (typeof original !== typeof current || original === null || current === null) {
-    changes.push({ path, oldVal: original, newVal: current })
-    return
-  }
-  if (Array.isArray(original)) {
-    if (!Array.isArray(current)) {
-      changes.push({ path, oldVal: original, newVal: current })
+export function computeDiff(original, current) {
+  const changes = []
+  function walk(before, after, parts) {
+    if (before === after) return
+    if (before === null || after === null || typeof before !== 'object' ||
+        typeof after !== 'object' || Array.isArray(before) !== Array.isArray(after)) {
+      changes.push({ path: formatPath(parts), parts, oldVal: before, newVal: after })
       return
     }
-    const maxLen = Math.max(original.length, current.length)
-    for (let i = 0; i < maxLen; i++) {
-      const itemPath = `${path}[${i}]`
-      if (i >= original.length) {
-        changes.push({ path: itemPath, oldVal: undefined, newVal: current[i] })
-      } else if (i >= current.length) {
-        changes.push({ path: itemPath, oldVal: original[i], newVal: undefined })
-      } else {
-        findChanges(original[i], current[i], itemPath, changes)
+    if (Array.isArray(before)) {
+      for (let i = 0; i < Math.max(before.length, after.length); i++) {
+        walk(before[i], after[i], [...parts, i])
+      }
+    } else {
+      const keys = new Set([...Object.keys(before), ...Object.keys(after)])
+      for (const key of keys) {
+        walk(Object.hasOwn(before, key) ? before[key] : undefined,
+          Object.hasOwn(after, key) ? after[key] : undefined, [...parts, key])
       }
     }
-    return
   }
-  if (typeof original === 'object') {
-    const allKeys = new Set([...Object.keys(original), ...Object.keys(current)])
-    for (const key of allKeys) {
-      const keyPath = path ? `${path}.${key}` : key
-      if (!(key in original)) {
-        changes.push({ path: keyPath, oldVal: undefined, newVal: current[key] })
-      } else if (!(key in current)) {
-        changes.push({ path: keyPath, oldVal: original[key], newVal: undefined })
-      } else {
-        findChanges(original[key], current[key], keyPath, changes)
-      }
-    }
-    return
-  }
-  changes.push({ path, oldVal: original, newVal: current })
+  walk(original, current, [])
+  return changes
 }
 
 // Get a value at a dot-path from a parsed JSON object

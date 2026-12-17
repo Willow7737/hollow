@@ -1,193 +1,110 @@
-import { useState, useCallback, useRef } from 'react'
-import { decode, encode, hash, downloadData, validateJson, computeDiff } from '../utils/crypto.js'
-
-const HISTORY_KEY = 'bloodorca@hollow'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { decode, encode, downloadData, validateJson, computeDiff } from '../utils/crypto.js'
+import { addToHistory } from '../utils/history.js'
 
 export function useSaveFile() {
   const [gameFile, setGameFile] = useState('')
   const [gameFileOriginal, setGameFileOriginal] = useState('')
   const [gameFileName, setGameFileName] = useState('')
-  const [editing, setEditing] = useState(false)
+  const [fileId, setFileId] = useState(0)
   const [switchMode, setSwitchMode] = useState(false)
   const [dragging, setDragging] = useState(false)
-  const [jsonError, setJsonError] = useState(null)
-  const [jsonValid, setJsonValid] = useState(true)
-  const [changes, setChanges] = useState([])
+  const [lastExport, setLastExport] = useState('')
   const fileInputRef = useRef(null)
+  const requestId = useRef(0)
+  const editing = fileId > 0
 
-  const updateValidation = useCallback((str) => {
-    const result = validateJson(str)
-    setJsonValid(result.valid)
-    setJsonError(result.valid ? null : result)
-  }, [])
+  const validation = useMemo(() => validateJson(gameFile), [gameFile])
+  const originalData = useMemo(() => gameFileOriginal ? JSON.parse(gameFileOriginal) : null, [gameFileOriginal])
+  const changes = useMemo(() => {
+    if (!validation.valid || gameFile === gameFileOriginal) return []
+    return computeDiff(originalData, validation.data)
+  }, [gameFile, gameFileOriginal, originalData, validation])
 
-  const updateChanges = useCallback((current, original) => {
-    if (original && current !== original) {
-      setChanges(computeDiff(original, current))
-    } else {
-      setChanges([])
+  // Compare the actual export, so formatting alone never prompts for a backup.
+  const compact = useMemo(() => validation.valid ? JSON.stringify(validation.data) : null,
+    [validation])
+  const dirty = editing && compact !== lastExport && (!validation.valid || changes.length > 0)
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
+
+  useEffect(() => {
+    if (!dirty) return
+    function warn(event) {
+      event.preventDefault()
+      event.returnValue = true
     }
-  }, [])
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [dirty])
 
-  const handleEditorChange = useCallback((newVal) => {
-    setGameFile(newVal)
-    updateValidation(newVal)
-    updateChanges(newVal, gameFileOriginal)
-  }, [gameFileOriginal, updateValidation, updateChanges])
-
-  const setGameFileFromJson = useCallback((jsonString, name) => {
-    const formatted = JSON.stringify(JSON.parse(jsonString), undefined, 2)
+  const openJson = useCallback((text, name) => {
+    const data = JSON.parse(text)
+    const formatted = JSON.stringify(data, null, 2)
+    if (dirtyRef.current && !window.confirm('Discard your unsaved changes and open this file?')) return
     setGameFile(formatted)
     setGameFileOriginal(formatted)
+    setLastExport(JSON.stringify(data))
     setGameFileName(name || 'save.dat')
-    setEditing(true)
-    setJsonValid(true)
-    setJsonError(null)
-    setChanges([])
+    setFileId(id => id + 1)
+    return formatted
   }, [])
 
-  const handleFileChange = useCallback((files) => {
-    if (!files || files.length === 0) return
-
-    const file = files[0]
-    const reader = new FileReader()
-
-    if (switchMode) {
-      reader.readAsText(file)
-    } else {
-      reader.readAsArrayBuffer(file)
+  const loadHistory = useCallback((text, name) => {
+    requestId.current++
+    try {
+      return !!openJson(text, name)
+    } catch {
+      window.alert('This history entry contains invalid JSON. Open your backup file instead.')
+      return false
     }
+  }, [openJson])
 
-    reader.addEventListener('load', () => {
-      try {
-        let decrypted = ''
-        if (switchMode) {
-          decrypted = reader.result
-        } else {
-          decrypted = decode(new Uint8Array(reader.result))
-        }
-        const jsonString = JSON.stringify(JSON.parse(decrypted), undefined, 2)
-        const h = hash(jsonString)
-        removeFromHistory(h)
-        addToHistory(jsonString, file.name, h)
-        syncHistoryToStorage()
-        setGameFileFromJson(jsonString, file.name)
-      } catch (err) {
-        window.alert(`The file could not be decrypted.\n\nError: ${err.message}`)
-        console.warn(err)
-      }
-      if (fileInputRef.current) fileInputRef.current.value = null
-    })
-  }, [switchMode, setGameFileFromJson])
+  const handleFileChange = useCallback(async (files) => {
+    const file = files?.[0]
+    if (!file) return
+    const id = ++requestId.current
+    if (fileInputRef.current) fileInputRef.current.value = ''
+    try {
+      const bytes = await file.arrayBuffer()
+      if (id !== requestId.current) return
+      const text = switchMode ? new TextDecoder().decode(bytes) : decode(new Uint8Array(bytes))
+      const formatted = openJson(text, file.name)
+      if (formatted) addToHistory(formatted, file.name)
+    } catch (error) {
+      if (id !== requestId.current) return
+      const hint = switchMode ? 'Turn off Switch mode for encrypted PC saves.' : 'Turn on Switch mode for plain JSON.'
+      window.alert(`Could not open the file. ${hint}\n\n${error.message}`)
+    }
+  }, [switchMode, openJson])
 
-  const handleReset = useCallback(() => {
+  function handleReset() {
+    if (dirty && !window.confirm('Discard your unsaved changes and reset to the original file?')) return
     setGameFile(gameFileOriginal)
-    setJsonValid(true)
-    setJsonError(null)
-    setChanges([])
-  }, [gameFileOriginal])
+  }
 
-  const handleDownloadEncrypted = useCallback(() => {
+  function download(plain) {
+    if (!validation.valid) return
     try {
-      const data = JSON.stringify(JSON.parse(gameFile))
-      const encrypted = encode(data)
-      downloadData(encrypted, gameFileName || 'user1.dat')
-    } catch (err) {
-      window.alert(`Could not parse valid JSON. Reset or fix.\n\nError: ${err.message}`)
+      if (plain) downloadData(compact, 'plain.dat')
+      else downloadData(encode(compact), gameFileName || 'user1.dat')
+      setLastExport(compact)
+    } catch (error) {
+      window.alert(`Could not download this save.\n\n${error.message}`)
     }
-  }, [gameFile, gameFileName])
-
-  const handleDownloadSwitch = useCallback(() => {
-    try {
-      const data = JSON.stringify(JSON.parse(gameFile))
-      downloadData(data, 'plain.dat')
-    } catch (err) {
-      window.alert(`Could not parse valid JSON. Reset or fix.\n\nError: ${err.message}`)
-    }
-  }, [gameFile])
-
-  const handleFormat = useCallback(() => {
-    try {
-      const formatted = JSON.stringify(JSON.parse(gameFile), undefined, 2)
-      setGameFile(formatted)
-      updateValidation(formatted)
-      updateChanges(formatted, gameFileOriginal)
-    } catch {
-      // Can't format invalid JSON
-    }
-  }, [gameFile, gameFileOriginal, updateValidation, updateChanges])
-
-  const handleMinify = useCallback(() => {
-    try {
-      const minified = JSON.stringify(JSON.parse(gameFile))
-      setGameFile(minified)
-      updateValidation(minified)
-      updateChanges(minified, gameFileOriginal)
-    } catch {
-      // Can't minify invalid JSON
-    }
-  }, [gameFile, gameFileOriginal, updateValidation, updateChanges])
+  }
 
   return {
-    gameFile,
-    gameFileOriginal,
-    gameFileName,
-    editing,
-    switchMode,
-    dragging,
-    jsonError,
-    jsonValid,
-    changes,
-    fileInputRef,
-    setDragging,
-    setSwitchMode,
-    handleEditorChange,
-    handleFileChange,
-    handleReset,
-    handleDownloadEncrypted,
-    handleDownloadSwitch,
-    handleFormat,
-    handleMinify,
-    setGameFileFromJson,
-    setGameFile,
-    updateValidation,
-    updateChanges,
+    gameFile, gameFileName, editing, fileId, switchMode, dragging, dirty,
+    data: validation.data, originalData,
+    jsonError: validation.valid ? null : validation,
+    jsonValid: validation.valid,
+    changes, fileInputRef, setDragging, setSwitchMode,
+    handleEditorChange: setGameFile,
+    handleFileChange, handleReset, loadHistory,
+    handleDownloadEncrypted: () => download(false),
+    handleDownloadSwitch: () => download(true),
+    handleFormat: () => validation.valid && setGameFile(JSON.stringify(validation.data, null, 2)),
+    handleMinify: () => validation.valid && setGameFile(compact),
   }
 }
-
-// ——— History helpers ———
-
-function getHistory() {
-  const res = localStorage.getItem(HISTORY_KEY)
-  const history = res ? JSON.parse(res).history : []
-  history.forEach(item => { item.date = new Date(item.date) })
-  return history
-}
-
-function saveHistory(history) {
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify({ history }))
-  } catch {
-    const departed = history[history.length - 1]
-    console.error(`localStorage quota reached! Removing "${departed.hash}", the least recent file.`)
-    history.pop()
-    saveHistory(history)
-  }
-}
-
-function addToHistory(jsonString, fileName, h) {
-  const history = getHistory()
-  history.unshift({ date: new Date(), fileName, jsonString, hash: h })
-  saveHistory(history)
-}
-
-function removeFromHistory(h) {
-  const history = getHistory().filter(item => item.hash !== h)
-  saveHistory(history)
-}
-
-function syncHistoryToStorage() {
-  // Already handled by saveHistory
-}
-
-export { getHistory, removeFromHistory, addToHistory }

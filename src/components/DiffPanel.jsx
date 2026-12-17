@@ -11,17 +11,17 @@ function DiffPanel({ changes, onNavigate }) {
       </div>
       <div className="diff-list">
         {changes.slice(0, 50).map((change, i) => (
-          <div key={i} className="diff-item" onClick={() => onNavigate(change.path)}>
-            <div className="diff-path">{change.path}</div>
-            <div className="diff-values">
+          <button key={i} className="diff-item" onClick={() => onNavigate(change.parts)}>
+            <span className="diff-path">{change.path}</span>
+            <span className="diff-values">
               {change.oldVal !== undefined && (
                 <span className="diff-old">-{JSON.stringify(change.oldVal)}</span>
               )}
               {change.newVal !== undefined && (
                 <span className="diff-new">+{JSON.stringify(change.newVal)}</span>
               )}
-            </div>
-          </div>
+            </span>
+          </button>
         ))}
         {changes.length > 50 && (
           <div className="diff-more">...and {changes.length - 50} more changes</div>

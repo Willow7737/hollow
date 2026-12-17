@@ -1,4 +1,5 @@
-import React, { useState, useCallback, useMemo } from 'react'
+import React, { useState, useCallback } from 'react'
+import { formatPath } from '../utils/crypto.js'
 
 function JsonTree({ data, originalData, onNavigate, expandedPaths, togglePath }) {
   if (data === null || data === undefined) {
@@ -11,7 +12,7 @@ function JsonTree({ data, originalData, onNavigate, expandedPaths, togglePath })
         name="root"
         value={data}
         originalValue={originalData}
-        path=""
+        path={[]}
         onNavigate={onNavigate}
         expandedPaths={expandedPaths}
         togglePath={togglePath}
@@ -22,14 +23,13 @@ function JsonTree({ data, originalData, onNavigate, expandedPaths, togglePath })
 }
 
 function TreeNode({ name, value, originalValue, path, onNavigate, expandedPaths, togglePath, depth }) {
-  const isExpanded = expandedPaths.has(path || 'root')
-  const fullPath = path || 'root'
+  const pathId = JSON.stringify(path)
+  const isExpanded = expandedPaths.has(pathId)
   const isChanged = originalValue !== undefined && JSON.stringify(value) !== JSON.stringify(originalValue)
-  const isRoot = path === ''
 
   if (value === null) {
     return (
-      <TreeLine name={name} path={fullPath} isChanged={isChanged} onNavigate={onNavigate} depth={depth}>
+      <TreeLine name={name} path={path} isChanged={isChanged} onNavigate={onNavigate} depth={depth}>
         <span className="tree-value tree-null">null</span>
       </TreeLine>
     )
@@ -37,7 +37,7 @@ function TreeNode({ name, value, originalValue, path, onNavigate, expandedPaths,
 
   if (typeof value === 'boolean') {
     return (
-      <TreeLine name={name} path={fullPath} isChanged={isChanged} onNavigate={onNavigate} depth={depth}>
+      <TreeLine name={name} path={path} isChanged={isChanged} onNavigate={onNavigate} depth={depth}>
         <span className={`tree-value tree-boolean ${isChanged ? 'changed' : ''}`}>{value.toString()}</span>
       </TreeLine>
     )
@@ -45,7 +45,7 @@ function TreeNode({ name, value, originalValue, path, onNavigate, expandedPaths,
 
   if (typeof value === 'number') {
     return (
-      <TreeLine name={name} path={fullPath} isChanged={isChanged} onNavigate={onNavigate} depth={depth}>
+      <TreeLine name={name} path={path} isChanged={isChanged} onNavigate={onNavigate} depth={depth}>
         <span className={`tree-value tree-number ${isChanged ? 'changed' : ''}`}>{value}</span>
       </TreeLine>
     )
@@ -54,7 +54,7 @@ function TreeNode({ name, value, originalValue, path, onNavigate, expandedPaths,
   if (typeof value === 'string') {
     const display = value.length > 60 ? value.substring(0, 57) + '...' : value
     return (
-      <TreeLine name={name} path={fullPath} isChanged={isChanged} onNavigate={onNavigate} depth={depth}>
+      <TreeLine name={name} path={path} isChanged={isChanged} onNavigate={onNavigate} depth={depth}>
         <span className={`tree-value tree-string ${isChanged ? 'changed' : ''}`}>"{display}"</span>
       </TreeLine>
     )
@@ -66,13 +66,13 @@ function TreeNode({ name, value, originalValue, path, onNavigate, expandedPaths,
       <div className="tree-node">
         <TreeLine
           name={name}
-          path={fullPath}
+          path={path}
           isChanged={isChanged}
           onNavigate={onNavigate}
           depth={depth}
           expandable
           isExpanded={isExpanded}
-          onToggle={() => togglePath(fullPath)}
+          onToggle={() => togglePath(pathId)}
           count={entries.length}
           typeLabel="Array"
         />
@@ -82,7 +82,7 @@ function TreeNode({ name, value, originalValue, path, onNavigate, expandedPaths,
             name={String(i)}
             value={item}
             originalValue={originalValue?.[i]}
-            path={`${fullPath}[${i}]`}
+            path={[...path, i]}
             onNavigate={onNavigate}
             expandedPaths={expandedPaths}
             togglePath={togglePath}
@@ -99,13 +99,13 @@ function TreeNode({ name, value, originalValue, path, onNavigate, expandedPaths,
       <div className="tree-node">
         <TreeLine
           name={name}
-          path={fullPath}
+          path={path}
           isChanged={isChanged}
           onNavigate={onNavigate}
           depth={depth}
           expandable
           isExpanded={isExpanded}
-          onToggle={() => togglePath(fullPath)}
+          onToggle={() => togglePath(pathId)}
           count={entries.length}
           typeLabel="Object"
         />
@@ -115,7 +115,7 @@ function TreeNode({ name, value, originalValue, path, onNavigate, expandedPaths,
             name={key}
             value={val}
             originalValue={originalValue?.[key]}
-            path={fullPath ? `${fullPath}.${key}` : key}
+            path={[...path, key]}
             onNavigate={onNavigate}
             expandedPaths={expandedPaths}
             togglePath={togglePath}
@@ -142,9 +142,9 @@ function TreeLine({ name, path, isChanged, onNavigate, depth, expandable, isExpa
       ) : (
         <span className="tree-toggle-spacer" />
       )}
-      <span className="tree-key" onClick={() => onNavigate(path)} title={`Path: ${path}`}>
+      <button className="tree-key" onClick={() => onNavigate(path)} title={`Path: ${formatPath(path)}`}>
         {name}
-      </span>
+      </button>
       {expandable && (
         <span className="tree-badge">{typeLabel}({count})</span>
       )}
@@ -155,7 +155,7 @@ function TreeLine({ name, path, isChanged, onNavigate, depth, expandable, isExpa
 
 // Hook to manage expanded paths
 export function useJsonTree() {
-  const [expandedPaths, setExpandedPaths] = useState(new Set(['root']))
+  const [expandedPaths, setExpandedPaths] = useState(new Set(['[]']))
 
   const togglePath = useCallback((path) => {
     setExpandedPaths(prev => {
@@ -169,27 +169,26 @@ export function useJsonTree() {
     })
   }, [])
 
-  const expandAll = useCallback((data, prefix = '') => {
-    const paths = new Set(['root'])
+  const expandAll = useCallback((data) => {
+    const paths = new Set(['[]'])
     function walk(obj, path) {
       if (obj && typeof obj === 'object') {
-        paths.add(path || 'root')
+        paths.add(JSON.stringify(path))
         if (Array.isArray(obj)) {
-          obj.forEach((item, i) => walk(item, `${path}[${i}]`))
+          obj.forEach((item, i) => walk(item, [...path, i]))
         } else {
           Object.entries(obj).forEach(([key, val]) => {
-            const nextPath = path ? `${path}.${key}` : key
-            walk(val, nextPath)
+            walk(val, [...path, key])
           })
         }
       }
     }
-    walk(data, prefix)
+    walk(data, [])
     setExpandedPaths(paths)
   }, [])
 
   const collapseAll = useCallback(() => {
-    setExpandedPaths(new Set(['root']))
+    setExpandedPaths(new Set(['[]']))
   }, [])
 
   return { expandedPaths, togglePath, expandAll, collapseAll }

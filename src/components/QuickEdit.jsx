@@ -1,66 +1,23 @@
-import React, { useState, useCallback, useMemo } from 'react'
-import { FIELD_CATEGORIES, FIELD_MAP } from '../utils/hollowKnightFields.js'
+import React, { useState, useMemo } from 'react'
+import { availableCategories } from '../utils/quickEdit.js'
 import { getValueAtPath, setValueAtPath } from '../utils/crypto.js'
 
-function QuickEdit({ gameFile, gameFileOriginal, onChange }) {
+function QuickEdit({ data, originalData, onChange }) {
   const [activeCategory, setActiveCategory] = useState('player')
   const [searchQuery, setSearchQuery] = useState('')
+  const filteredCategories = useMemo(() => availableCategories(data, searchQuery), [data, searchQuery])
+  const selected = filteredCategories.find(cat => cat.id === activeCategory) ?? filteredCategories[0]
 
-  const parsed = useMemo(() => {
-    try { return JSON.parse(gameFile) }
-    catch { return null }
-  }, [gameFile])
+  function handleFieldChange(path, value) {
+    onChange(JSON.stringify(setValueAtPath(data, path, value), null, 2))
+  }
 
-  const parsedOriginal = useMemo(() => {
-    try { return JSON.parse(gameFileOriginal) }
-    catch { return null }
-  }, [gameFileOriginal])
-
-  const handleFieldChange = useCallback((path, value, type) => {
-    if (!parsed) return
-    let typedValue = value
-    if (type === 'number') {
-      typedValue = value === '' ? 0 : Number(value)
-      if (isNaN(typedValue)) return
-    }
-    if (type === 'boolean') {
-      typedValue = value === 'true' || value === true
-    }
-    const newObj = setValueAtPath(parsed, path, typedValue)
-    const newJson = JSON.stringify(newObj, undefined, 2)
-    onChange(newJson)
-  }, [parsed, onChange])
-
-  const filteredCategories = useMemo(() => {
-    if (!searchQuery.trim()) return FIELD_CATEGORIES
-    const q = searchQuery.toLowerCase()
-    return FIELD_CATEGORIES.map(cat => ({
-      ...cat,
-      fields: cat.fields.filter(f =>
-        f.label.toLowerCase().includes(q) || f.path.toLowerCase().includes(q) || (f.description && f.description.toLowerCase().includes(q))
-      ),
-    })).filter(cat => cat.fields.length > 0)
-  }, [searchQuery])
-
-  if (!parsed) {
-    return (
-      <div className="quick-edit">
-        <div className="quick-edit-header">
-          <h3>Quick Edit</h3>
-        </div>
-        <div className="quick-edit-invalid">
-          Fix JSON errors to use Quick Edit
-        </div>
-      </div>
-    )
+  if (!data) {
+    return <div className="quick-edit-invalid">Open a valid JSON object to use Quick Edit.</div>
   }
 
   return (
     <div className="quick-edit">
-      <div className="quick-edit-header">
-        <h3>Quick Edit</h3>
-      </div>
-
       <div className="quick-edit-search">
         <input
           type="text"
@@ -75,7 +32,7 @@ function QuickEdit({ gameFile, gameFileOriginal, onChange }) {
         {filteredCategories.map(cat => (
           <button
             key={cat.id}
-            className={`quick-edit-tab ${activeCategory === cat.id ? 'active' : ''}`}
+            className={`quick-edit-tab ${selected?.id === cat.id ? 'active' : ''}`}
             onClick={() => setActiveCategory(cat.id)}
             title={cat.label}
           >
@@ -86,50 +43,53 @@ function QuickEdit({ gameFile, gameFileOriginal, onChange }) {
       </div>
 
       <div className="quick-edit-fields">
-        {filteredCategories
-          .filter(cat => cat.id === activeCategory)
-          .map(cat => cat.fields.map(field => {
-            const currentVal = getValueAtPath(parsed, field.path)
-            const originalVal = parsedOriginal ? getValueAtPath(parsedOriginal, field.path) : undefined
-            const isChanged = originalVal !== undefined && JSON.stringify(currentVal) !== JSON.stringify(originalVal)
-
-            return (
-              <div key={field.path} className={`quick-edit-field ${isChanged ? 'field-changed' : ''}`}>
-                <div className="field-label-row">
-                  <label className="field-label" title={field.description}>
-                    {field.label}
-                  </label>
-                  {isChanged && <span className="field-changed-badge" title={`Original: ${JSON.stringify(originalVal)}`}>modified</span>}
-                </div>
-                {field.description && <div className="field-description">{field.description}</div>}
-                <FieldInput
-                  field={field}
-                  value={currentVal}
-                  originalValue={originalVal}
-                  onChange={(val) => handleFieldChange(field.path, val, field.type)}
-                />
-                <div className="field-path" title="JSON path">{field.path}</div>
+        {!selected && <p>{searchQuery.trim() ? 'No matching fields.' : 'No recognized fields in this save. Use the JSON editor.'}</p>}
+        {selected?.fields.map(field => {
+          const currentVal = getValueAtPath(data, field.path)
+          const originalVal = originalData ? getValueAtPath(originalData, field.path) : undefined
+          const isChanged = originalVal !== undefined && JSON.stringify(currentVal) !== JSON.stringify(originalVal)
+          return (
+            <div key={field.path} className={`quick-edit-field ${isChanged ? 'field-changed' : ''}`}>
+              <div className="field-label-row">
+                <label className="field-label" htmlFor={field.path} title={field.description}>
+                  {field.label}
+                </label>
+                {isChanged && <span className="field-changed-badge" title={`Original: ${JSON.stringify(originalVal)}`}>modified</span>}
               </div>
-            )
-          }))
-        }
+              {field.description && <div className="field-description">{field.description}</div>}
+              <FieldInput
+                field={field}
+                value={currentVal}
+                onChange={(val) => handleFieldChange(field.path, val)}
+              />
+              <div className="field-path" title="JSON path">{field.path}</div>
+            </div>
+          )
+        })}
       </div>
     </div>
   )
 }
 
-function FieldInput({ field, value, originalValue, onChange }) {
+function FieldInput({ field, value, onChange }) {
   if (field.type === 'number') {
     return (
       <div className="field-input-row">
         <input
+          id={field.path}
           type="number"
           className="field-input"
           value={value ?? ''}
           min={field.min}
           max={field.max}
           step={1}
-          onChange={e => onChange(e.target.value)}
+          onFocus={e => e.target.select()}
+          onChange={e => {
+            const input = e.target
+            if (input.validity.valid && Number.isSafeInteger(input.valueAsNumber)) {
+              onChange(input.valueAsNumber)
+            }
+          }}
         />
         {field.min !== undefined && field.max !== undefined && (
           <span className="field-range">{field.min}–{field.max}</span>
@@ -143,6 +103,7 @@ function FieldInput({ field, value, originalValue, onChange }) {
       <div className="field-input-row">
         <label className="field-toggle">
           <input
+            id={field.path}
             type="checkbox"
             checked={!!value}
             onChange={e => onChange(e.target.checked)}
@@ -157,6 +118,7 @@ function FieldInput({ field, value, originalValue, onChange }) {
   if (field.type === 'string') {
     return (
       <input
+        id={field.path}
         type="text"
         className="field-input"
         value={value ?? ''}
